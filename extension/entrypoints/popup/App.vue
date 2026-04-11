@@ -18,8 +18,7 @@ const busy = ref(false)
 const copied = ref(false)
 
 let pollTimer: number | null = null
-
-// ---- persistence (name only) ----
+let lastStatusKey = ''
 
 onMounted(async () => {
   const stored = await browser.storage.local.get('userName')
@@ -38,19 +37,24 @@ async function persistName(value: string) {
   await browser.storage.local.set({ userName: value })
 }
 
-// ---- bg bridge ----
-
 async function send(req: PopupRequest): Promise<PopupResponse> {
   const res = await browser.runtime.sendMessage(req)
   return res as PopupResponse
 }
 
+function applyStatus(res: PopupResponse) {
+  if (res.kind !== 'status') return
+  // Skip reactive updates when the snapshot is identical. Stops Vue from
+  // re-rendering the whole popup every poll tick when nothing changed.
+  const key = JSON.stringify({ c: res.connection, r: res.room })
+  if (key === lastStatusKey) return
+  lastStatusKey = key
+  connection.value = res.connection
+  room.value = res.room ?? null
+}
+
 async function refresh() {
-  const res = await send({ kind: 'get_status' })
-  if (res.kind === 'status') {
-    connection.value = res.connection
-    room.value = res.room ?? null
-  }
+  applyStatus(await send({ kind: 'get_status' }))
 }
 
 async function createRoom() {
@@ -62,10 +66,7 @@ async function createRoom() {
   try {
     const res = await send({ kind: 'create_room', userName: name })
     if (res.kind === 'error') error.value = res.message
-    if (res.kind === 'status') {
-      connection.value = res.connection
-      room.value = res.room ?? null
-    }
+    else applyStatus(res)
   } finally {
     busy.value = false
   }
@@ -82,9 +83,8 @@ async function joinRoom() {
   try {
     const res = await send({ kind: 'join_room', code, userName: name })
     if (res.kind === 'error') error.value = res.message
-    if (res.kind === 'status') {
-      connection.value = res.connection
-      room.value = res.room ?? null
+    else {
+      applyStatus(res)
       joinCode.value = ''
     }
   } finally {
@@ -114,33 +114,30 @@ async function copyCode() {
   window.setTimeout(() => (copied.value = false), 1_500)
 }
 
-// ---- derived ----
-
 const hasContent = computed(() => !!room.value?.session?.content)
 
 const positionLabel = computed(() => {
   const s = room.value?.session
   if (!s) return ''
-  const totalMs = s.position_ms
-  const total = Math.floor(totalMs / 1_000)
+  const total = Math.floor(s.position_ms / 1_000)
   const min = Math.floor(total / 60)
   const sec = total % 60
   return `${min}:${String(sec).padStart(2, '0')}`
 })
 
-const playLabel = computed(() => {
-  const s = room.value?.session
-  if (!s) return ''
-  return s.paused ? 'paused' : 'playing'
-})
+const playLabel = computed(() => (room.value?.session?.paused ? 'paused' : 'playing'))
 
-const peerNames = computed(() => {
-  const me = room.value?.userId
-  return (room.value?.peers ?? []).map((p) => ({
-    name: p.user_name,
-    isYou: p.user_id === me,
-    role: p.role,
-  }))
+const connLabel = computed(() => {
+  switch (connection.value) {
+    case 'online':
+      return 'live'
+    case 'connecting':
+      return 'connecting'
+    case 'offline':
+      return 'offline'
+    default:
+      return 'idle'
+  }
 })
 </script>
 
@@ -148,17 +145,7 @@ const peerNames = computed(() => {
   <div class="shell">
     <header class="top">
       <span class="brand">frostbyte<span class="brand__dot">.</span></span>
-      <span class="conn" :data-status="connection">
-        {{
-          connection === 'online'
-            ? 'live'
-            : connection === 'connecting'
-              ? 'connecting'
-              : connection === 'offline'
-                ? 'offline'
-                : 'idle'
-        }}
-      </span>
+      <span class="conn" :data-status="connection">{{ connLabel }}</span>
     </header>
 
     <!-- Connecting/offline: minimal hint -->
@@ -228,11 +215,11 @@ const peerNames = computed(() => {
       </div>
 
       <div class="peers">
-        <span class="peers__label">peers · {{ peerNames.length }}</span>
+        <span class="peers__label">peers · {{ room.peers.length }}</span>
         <ul>
-          <li v-for="p in peerNames" :key="p.name">
-            <span>{{ p.name }}</span>
-            <span v-if="p.isYou" class="peers__you">you</span>
+          <li v-for="p in room.peers" :key="p.user_id">
+            <span>{{ p.user_name }}</span>
+            <span v-if="p.user_id === room.userId" class="peers__you">you</span>
             <span v-if="p.role === 'controller'" class="peers__ctrl">controller</span>
           </li>
         </ul>

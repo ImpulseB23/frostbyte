@@ -1,11 +1,3 @@
-// Background service worker. Owns the single Phoenix WebSocket connection,
-// the active room state, and the bridge between popup / content scripts and
-// the sync server.
-//
-// MV3 service workers sleep when idle. A `chrome.alarms` keepalive ticks
-// every 30 seconds to prevent hibernation. The Phoenix socket has built-in
-// reconnection as a second safety net.
-
 import { defineBackground } from 'wxt/utils/define-background'
 import { browser } from 'wxt/browser'
 
@@ -18,28 +10,16 @@ import type {
   ContentCommand,
   RoomView,
 } from '@/src/lib/messages'
-import type { Welcome, Peer, SessionState, Content } from '@/src/lib/protocol'
+import type { Welcome, Peer, SessionState, Content, Platform } from '@/src/lib/protocol'
 
-type RoomState = {
-  code: string
-  userId: string
-  userName: string
-  role: 'controller' | 'viewer'
-  peers: Peer[]
-  session: SessionState | null
-}
+// Single room state struct, reused as RoomView over the wire. Alias kept to
+// keep the popup/background type contract explicit.
+type RoomState = RoomView
 
-// The platform+id detected from the active content script. Separate from
-// `room.session.content` because we can know the local tab's content before
-// any room exists.
-type TabContent = {
-  platform: string
-  id: string
-}
+type TabContent = Content
 
 export default defineBackground(() => {
   const client = new SyncClient()
-  let connection: ConnectionStatus = 'idle'
   let room: RoomState | null = null
   let activeSyncTabId: number | null = null
   let tabContent: TabContent | null = null
@@ -109,37 +89,26 @@ export default defineBackground(() => {
           updated_at_server_ms: Date.now(),
         }
       }
-      // Auto-redirect if the broadcast content is different from our tab.
       void maybeOpenRoomContent()
     },
 
     onClose: () => {
-      connection = 'offline'
       room = null
     },
   })
 
-  connection = 'connecting'
   client.connect()
 
-  // Keep the connection state snapshot fresh for the popup.
-  setInterval(() => {
-    connection = client.isConnected()
-      ? 'online'
-      : connection === 'idle'
-        ? 'idle'
-        : 'offline'
-  }, 1_000)
-
-  // MV3 keepalive: a periodic alarm stops Chrome from hibernating the
-  // service worker while a room is active. Minimum period is 0.5 minutes.
+  // MV3 keepalive: periodic wake via chrome.alarms keeps the worker alive
+  // so the Phoenix WebSocket survives Chrome's idle-kill timer. Min period
+  // is 30s (0.5 min). setInterval alone does NOT survive hibernation.
   browser.alarms.create('frostbyte-keepalive', { periodInMinutes: 0.5 })
   browser.alarms.onAlarm.addListener((alarm) => {
     if (alarm.name !== 'frostbyte-keepalive') return
-    // Touching `client.isConnected()` counts as worker activity.
-    void client.isConnected()
+    void browser.runtime.getPlatformInfo()
   })
 
+  // Content events always carry sender.tab; popup requests never do.
   browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (sender.tab?.id !== undefined) {
       handleContentEvent(message as ContentEvent, sender.tab.id)
@@ -158,15 +127,17 @@ export default defineBackground(() => {
     }
   })
 
+  function connectionStatus(): ConnectionStatus {
+    return client.isConnected() ? 'online' : 'connecting'
+  }
+
   function handleContentEvent(event: ContentEvent, tabId: number) {
     switch (event.kind) {
       case 'video_ready':
         activeSyncTabId = tabId
-        tabContent = event.contentId ? { platform: event.platform, id: event.contentId } : null
-
-        // If we're in a room as the controller and the current tab has
-        // content that doesn't match the room's, push set_content. The
-        // server fans out to everyone via content_change.
+        tabContent = event.contentId
+          ? { platform: event.platform, id: event.contentId }
+          : null
         maybePushTabContent()
         return
 
@@ -190,7 +161,6 @@ export default defineBackground(() => {
       current.platform !== tabContent.platform ||
       current.id !== tabContent.id
     ) {
-      console.info('[frostbyte] pushing set_content', tabContent)
       client.pushSetContent(tabContent.platform, tabContent.id)
     }
   }
@@ -199,7 +169,6 @@ export default defineBackground(() => {
     const content = room?.session?.content
     if (!content) return
 
-    // Already have a tab pointed at this content.
     if (
       tabContent &&
       tabContent.platform === content.platform &&
@@ -211,7 +180,6 @@ export default defineBackground(() => {
     const url = contentUrl(content)
     if (!url) return
 
-    console.info('[frostbyte] auto-opening room content', content)
     await browser.tabs.create({ url, active: true })
   }
 
@@ -232,7 +200,7 @@ export default defineBackground(() => {
 
         case 'create_room': {
           const code = generateCode()
-          await client.join(code, req.userName, capabilitiesForActiveTab())
+          await client.join(code, req.userName, CAPABILITIES)
           if (room) {
             room.code = code
             room.userName = req.userName
@@ -243,13 +211,12 @@ export default defineBackground(() => {
 
         case 'join_room': {
           const code = req.code.trim().toUpperCase()
-          await client.join(code, req.userName, capabilitiesForActiveTab())
+          await client.join(code, req.userName, CAPABILITIES)
           if (room) {
             room.code = code
             room.userName = req.userName
           }
-          // Joiner flow: if the room already has content, open it in a new
-          // tab. Don't push our local tab content (the room's wins).
+          // Joiner inherits the room's existing content, if any.
           await maybeOpenRoomContent()
           return statusResponse()
         }
@@ -264,15 +231,8 @@ export default defineBackground(() => {
           const content = room?.session?.content
           if (content) {
             const url = contentUrl(content)
-            if (url) {
-              await browser.tabs.create({ url, active: true })
-            }
+            if (url) await browser.tabs.create({ url, active: true })
           }
-          return statusResponse()
-        }
-
-        case 'use_current_tab': {
-          maybePushTabContent()
           return statusResponse()
         }
       }
@@ -285,24 +245,9 @@ export default defineBackground(() => {
   function statusResponse(): PopupResponse {
     return {
       kind: 'status',
-      connection,
-      room: room ? roomView(room) : undefined,
+      connection: connectionStatus(),
+      room: room ?? undefined,
     }
-  }
-
-  function roomView(r: RoomState): RoomView {
-    return {
-      code: r.code,
-      userId: r.userId,
-      userName: r.userName,
-      role: r.role,
-      peers: r.peers,
-      session: r.session,
-    }
-  }
-
-  function capabilitiesForActiveTab(): string[] {
-    return ['youtube']
   }
 
   function contentUrl(content: Content): string | null {
@@ -313,4 +258,6 @@ export default defineBackground(() => {
         return null
     }
   }
+
+  const CAPABILITIES: Platform[] = ['youtube']
 })

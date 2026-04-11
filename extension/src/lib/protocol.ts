@@ -1,12 +1,15 @@
-// Mirror of the wire protocol defined in the server's
-// `Frostbyte.Protocol` module and `docs/protocol.md`. Keep in sync with the
-// server. These types describe the JSON shapes that flow over the WebSocket.
+// Mirror of the wire protocol defined in the server's `Frostbyte.Protocol`
+// module. Keep in sync with `server/lib/frostbyte/protocol.ex` and
+// `docs/protocol.md`.
+
+export type Platform = 'youtube'
 
 export type Role = 'controller' | 'viewer'
+
 export type Action = 'play' | 'pause' | 'seek'
 
 export interface Content {
-  platform: string
+  platform: Platform
   id: string
 }
 
@@ -29,27 +32,13 @@ export interface Peer {
 export interface Hello {
   user_name: string
   client_time_ms: number
-  capabilities: string[]
-}
-
-export interface TimeSync {
-  client_time_ms: number
+  capabilities: Platform[]
 }
 
 export interface StateChange {
   action: Action
   position_ms: number
   client_time_ms: number
-}
-
-export interface SetRole {
-  user_id: string
-  role: Role
-}
-
-export interface SetContent {
-  platform: string
-  id: string
 }
 
 // ---- outbound (server → client) ----
@@ -81,11 +70,6 @@ export interface RoleChange {
 }
 
 export interface ContentChange {
-  platform: string
+  platform: Platform
   id: string
-}
-
-export interface ProtocolError {
-  code: string
-  message: string
 }
