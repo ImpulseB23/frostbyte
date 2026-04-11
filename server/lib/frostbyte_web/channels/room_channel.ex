@@ -11,6 +11,8 @@ defmodule FrostbyteWeb.RoomChannel do
 
   use FrostbyteWeb, :channel
 
+  require Logger
+
   alias Frostbyte.{Protocol, Rooms}
   alias Frostbyte.Protocol.Messages.{Content, Error, TimeSyncReply}
 
@@ -24,13 +26,20 @@ defmodule FrostbyteWeb.RoomChannel do
         |> assign(:room_code, room_code)
         |> assign(:user_id, welcome.user_id)
 
+      Logger.info(
+        "room join: code=#{room_code} user=#{welcome.user_id} name=#{hello.user_name} role=#{welcome.role} peers=#{length(welcome.peers)}"
+      )
+
       {:ok, Protocol.encode(welcome), socket}
     else
-      {:error, code} -> {:error, encode_error(code, message_for(code))}
+      {:error, code} ->
+        Logger.warning("room join rejected: code=#{room_code} reason=#{code}")
+        {:error, encode_error(code, message_for(code))}
     end
   end
 
-  def join(_other, _payload, _socket) do
+  def join(topic, _payload, _socket) do
+    Logger.warning("room join bad topic: #{inspect(topic)}")
     {:error, encode_error(:bad_payload, "topic must be room:<code>")}
   end
 
@@ -63,9 +72,17 @@ defmodule FrostbyteWeb.RoomChannel do
              socket.assigns.user_id,
              change
            ) do
+      Logger.info(
+        "state_change: room=#{socket.assigns.room_code} user=#{socket.assigns.user_id} action=#{change.action} pos=#{change.position_ms}"
+      )
+
       {:reply, :ok, socket}
     else
       {:error, code} ->
+        Logger.warning(
+          "state_change rejected: room=#{socket.assigns.room_code} user=#{socket.assigns.user_id} reason=#{code}"
+        )
+
         {:reply, {:error, encode_error(code, message_for(code))}, socket}
     end
   end
@@ -112,10 +129,14 @@ defmodule FrostbyteWeb.RoomChannel do
   end
 
   @impl true
-  def terminate(_reason, socket) do
+  def terminate(reason, socket) do
     case socket.assigns do
-      %{room_code: code, user_id: user_id} -> Rooms.leave(code, user_id)
-      _ -> :ok
+      %{room_code: code, user_id: user_id} ->
+        Logger.info("room leave: code=#{code} user=#{user_id} reason=#{inspect(reason)}")
+        Rooms.leave(code, user_id)
+
+      _ ->
+        :ok
     end
 
     :ok
