@@ -70,7 +70,7 @@ export default defineContentScript({
       if (cmd.kind === 'apply_state') {
         const delay = Math.max(0, cmd.executeAtLocalMs - Date.now())
         window.setTimeout(() => {
-          adapter.applyRemote(cmd.action, cmd.positionMs)
+          adapter.applyRemote(cmd.action, cmd.positionMs, cmd.rate)
         }, delay)
       }
     })
