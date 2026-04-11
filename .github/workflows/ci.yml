@@ -1,0 +1,80 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  server:
+    name: server
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ./server
+    env:
+      MIX_ENV: test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: set up beam
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: '28'
+          elixir-version: '1.19.5'
+
+      - name: cache deps and build
+        uses: actions/cache@v4
+        with:
+          path: |
+            server/deps
+            server/_build
+          key: ${{ runner.os }}-mix-${{ hashFiles('server/mix.lock') }}
+          restore-keys: ${{ runner.os }}-mix-
+
+      - name: fetch deps
+        run: mix deps.get
+
+      - name: check formatted
+        run: mix format --check-formatted
+
+      - name: compile
+        run: mix compile --warnings-as-errors
+
+      - name: test with coverage
+        run: mix coveralls.json
+
+      - name: upload coverage to codecov
+        uses: codecov/codecov-action@v6
+        with:
+          files: server/cover/excoveralls.json
+          flags: server
+          token: ${{ secrets.CODECOV_TOKEN }}
+          fail_ci_if_error: false
+
+  landing:
+    name: landing
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ./landing
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: set up bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: install
+        run: bun install --frozen-lockfile
+
+      - name: build
+        run: bun run build

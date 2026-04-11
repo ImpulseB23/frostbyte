@@ -1,0 +1,56 @@
+name: feature request
+description: propose a new capability or change to an existing one
+title: 'feat: '
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        before filing, check the [decisions folder](https://github.com/ImpulseB23/frostbyte/tree/main/docs/decisions). some things have been explicitly scoped out.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: which part of the repo
+      options:
+        - server (elixir sync engine)
+        - landing
+        - extension
+        - docs
+        - infra
+        - cross-cutting
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: what problem does this solve
+      description: describe the user or developer pain, not the proposed solution
+      placeholder: "when I try to... I end up..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: proposed change
+      description: one approach. doesn't have to be final
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: alternatives considered
+      placeholder: "I also thought about..."
+    validations:
+      required: false
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: additional context
+      placeholder: "links to prior art, related issues, relevant ADRs..."
+    validations:
+      required: false

@@ -1,0 +1,33 @@
+coverage:
+  status:
+    project:
+      default:
+        target: auto
+        threshold: 1%
+    patch:
+      default:
+        target: 80%
+        threshold: 2%
+
+ignore:
+  - "server/test/**"
+  - "server/deps/**"
+  - "server/_build/**"
+  - "server/lib/frostbyte/protocol/messages.ex"
+  - "server/lib/frostbyte_web/endpoint.ex"
+  - "server/lib/frostbyte_web/router.ex"
+  - "server/lib/frostbyte_web/telemetry.ex"
+  - "server/lib/frostbyte_web/channels/user_socket.ex"
+  - "landing/**"
+  - "docs/**"
+  - "branding/**"
+
+comment:
+  layout: "reach, diff, flags, files"
+  behavior: default
+  require_changes: false
+
+flags:
+  server:
+    paths:
+      - server/lib/

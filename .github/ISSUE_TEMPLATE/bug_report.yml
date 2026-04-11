@@ -1,0 +1,79 @@
+name: bug report
+description: something is broken in the sync server, extension, or landing page
+title: 'bug: '
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        thanks for filing a bug. include enough detail that someone can reproduce it.
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: which part of the repo
+      options:
+        - server (elixir sync engine)
+        - landing (vue + vite site)
+        - extension (not shipped yet)
+        - docs / architecture
+        - infra / deploy
+        - not sure
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: what happened
+      description: describe the bug in one or two paragraphs
+      placeholder: "I joined a room and..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: what you expected
+      placeholder: "I expected..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: steps to reproduce
+      description: minimal, numbered, reliable
+      placeholder: |
+        1. open ...
+        2. click ...
+        3. observe ...
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: git sha or version
+      placeholder: "main @ abc1234"
+    validations:
+      required: false
+
+  - type: textarea
+    id: env
+    attributes:
+      label: environment
+      description: browser, os, elixir version if running locally, anything else relevant
+      placeholder: |
+        chrome 135, macos 15, elixir 1.19.5
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: logs or screenshots
+      description: paste relevant log output or attach a screenshot
+      render: shell
+    validations:
+      required: false
