@@ -11,8 +11,14 @@ defmodule FrostbyteWeb.Endpoint do
     same_site: "Lax"
   ]
 
+  # check_origin is disabled because the extension connects from arbitrary
+  # origins (chrome-extension://..., content scripts on streaming sites).
+  # Room codes (6 random chars, ~2B space) provide the protection v1 needs.
   socket "/socket", FrostbyteWeb.UserSocket,
-    websocket: [connect_info: [:peer_data, :user_agent]],
+    websocket: [
+      connect_info: [:peer_data, :user_agent],
+      check_origin: false
+    ],
     longpoll: false
 
   # Serve at "/" the static files from "priv/static" directory.

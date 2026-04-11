@@ -13,9 +13,8 @@ defmodule Frostbyte.Application do
       FrostbyteWeb.Telemetry,
       {DNSCluster, query: Application.get_env(:frostbyte, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: Frostbyte.PubSub},
-      # Start a worker by calling: Frostbyte.Worker.start_link(arg)
-      # {Frostbyte.Worker, arg},
-      # Start to serve requests, typically the last entry
+      {Registry, keys: :unique, name: Frostbyte.Rooms.Registry},
+      Frostbyte.Rooms.Supervisor,
       FrostbyteWeb.Endpoint
     ]
 
