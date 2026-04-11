@@ -1,28 +1,62 @@
-# Frostbyte
+# <picture><source srcset="branding/logo/svg/Frostbyte_Logo_White.svg" media="(prefers-color-scheme: dark)" /><img src="branding/logo/svg/Frostbyte_Logo_Black.svg" alt="frostbyte" width="20" /></picture> frostbyte
 
-Keep watch parties in sync across Netflix, YouTube, Twitch, and more.
+watch parties in lockstep, across every streaming platform you already pay for
 
-Frostbyte is a browser extension + Elixir sync engine that keeps everyone's
-video playback locked together. You still watch through your own account on
-the real platform. Frostbyte only synchronizes the play, pause, and seek
-events.
+[![website](https://img.shields.io/badge/website-frostbyte.tv-55dbff?style=for-the-badge&logo=googlechrome&logoColor=white)](https://frostbyte.tv)
+[![download](https://img.shields.io/badge/download-soon-2c568b?style=for-the-badge&logo=googlechrome&logoColor=white)](#)
+[![contribute](https://img.shields.io/badge/contribute-open%20guide-238636?style=for-the-badge&logo=git&logoColor=white)](CONTRIBUTING.md)
+[![docs](https://img.shields.io/badge/docs-architecture%20notes-1f6feb?style=for-the-badge&logo=readthedocs&logoColor=white)](docs/)
 
-Open source. Work in progress.
+---
 
-## Layout
+frostbyte syncs play, pause, and seek across everyone in a watch party so you never see the goal a second before your friend does. each viewer streams the content from their own account on the real platform. nothing gets re-broadcast, nothing touches the video itself.
 
+- **frame-accurate sync** for VOD on Netflix, YouTube, Disney+, Prime Video, Twitch, and more
+- **room-based control** with role permissions so the right person holds the remote
+- **no accounts needed** for v1, just share a 6-character room code
+- **lightweight** browser extension for Chrome and Firefox, single Elixir server behind it
+- **open source**, runs as a sync layer over the platforms you already use
+
+## stack
+
+<table>
+  <tbody>
+    <tr>
+      <td><strong>Elixir</strong> (Phoenix Channels)</td>
+      <td>realtime sync server, room GenServers, clock projection</td>
+    </tr>
+    <tr>
+      <td><strong>TypeScript</strong> (WebExtensions)</td>
+      <td>Chrome and Firefox extension, per-platform adapters</td>
+    </tr>
+    <tr>
+      <td><strong>Caddy</strong></td>
+      <td>TLS termination and reverse proxy in front of Phoenix</td>
+    </tr>
+  </tbody>
+</table>
+
+## development
+
+prerequisites: Elixir 1.19, Erlang/OTP 28, asdf or Mix
+
+```bash
+cd server
+mix deps.get
+mix test
+mix phx.server
 ```
-branding/   logo, icons, favicons
-docs/       architecture, protocol, ADRs
-server/     phoenix sync server (elixir 1.19 / otp 28)
-```
 
-## Docs
+extension scaffolding lives in `extension/` (coming soon).
 
-Start at [docs/README.md](docs/README.md). The architecture overview is in
-[docs/architecture.md](docs/architecture.md) and the decision records live
-in [docs/decisions/](docs/decisions/).
+## docs
 
-## Status
+see [`docs/`](docs/) for architecture, the wire protocol spec, the sync algorithm design, and decision records.
 
-v1 in progress. Not yet usable.
+## status
+
+v1 in progress. server is live at https://frostbyte.tv but the extension is not yet shipped. follow along, file issues, send PRs.
+
+## license
+
+[GPL-3.0](LICENSE)
