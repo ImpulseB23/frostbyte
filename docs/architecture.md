@@ -27,9 +27,12 @@ the extension stores and GitHub. Completely independent of the sync server.
         │    applies scheduled events
         ▼
 [extension background service worker]
-        ▲    holds websocket
+        ▲    holds websocket to wss://ws.frostbyte.tv/socket/websocket
         ▼
-[tcp/443 · caddy · tls termination]
+[cloudflare edge · proxied]
+        ▲
+        ▼
+[caddy on hetzner · tls + reverse proxy]
         ▲
         ▼
 [phoenix endpoint · /socket]
@@ -46,6 +49,10 @@ the extension stores and GitHub. Completely independent of the sync server.
         ▼
 [Frostbyte.Protocol · encode/decode]
 ```
+
+The apex `frostbyte.tv` serves the static landing page only. The realtime
+sync endpoint lives at `ws.frostbyte.tv` so the two surfaces have
+independent caching, DNS, and failure modes.
 
 Boundary enforces that the arrows can only point in that direction. Web layer
 can call Rooms. Rooms can call Sync. Sync can call Protocol. Reaching across

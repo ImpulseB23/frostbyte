@@ -1,6 +1,10 @@
 # Wire Protocol v1
 
-Transport is Phoenix Channels over a single WebSocket at `/socket/websocket`.
+Transport is Phoenix Channels over a single WebSocket at
+`wss://ws.frostbyte.tv/socket/websocket`. The sync server lives on its own
+subdomain so the apex `frostbyte.tv` can be a pure static landing page with
+its own caching profile.
+
 Phoenix Channels already handles framing, multiplexing, heartbeats, and
 reconnection. This document defines the **event names and payload shapes**
 that flow through the `room:<room_code>` topic.

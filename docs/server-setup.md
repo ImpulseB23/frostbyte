@@ -224,18 +224,42 @@ When you see `Elixir 1.19.5 (compiled with Erlang/OTP 28)` the box is ready.
 | asdf      | 0.18.1     |
 | Caddy     | 2.11.2     |
 
-## Caddyfile (once the server app exists)
+## Caddyfile
 
-Not yet installed. When the first release is ready:
+The production Caddyfile splits the apex (static landing) from the realtime
+sync subdomain so each surface has its own DNS and caching profile.
 
 ```caddy
 frostbyte.tv {
-  reverse_proxy localhost:4000
+	encode zstd gzip
+	root * /var/www/frostbyte
+	file_server
+}
+
+ws.frostbyte.tv {
+	reverse_proxy localhost:4000
 }
 ```
 
-Drop at `/etc/caddy/Caddyfile`, then `sudo systemctl reload caddy`. Caddy
-handles Let's Encrypt certificate issuance and renewal automatically.
+DNS: both `frostbyte.tv` and `ws.frostbyte.tv` are proxied through
+Cloudflare (orange cloud). The CNAME for `ws` points at the apex.
+
+Reload after edits: `sudo systemctl reload caddy`. Caddy handles Let's
+Encrypt certificate issuance and renewal automatically.
+
+Landing page contents live at `/var/www/frostbyte`. Deployed via:
+
+```bash
+cd landing && tar -cf - . | ssh deploy@frostbyte.tv '
+  set -e
+  sudo rm -rf /var/www/frostbyte
+  sudo mkdir -p /var/www/frostbyte
+  sudo tar -C /var/www/frostbyte -xf -
+  sudo chown -R root:root /var/www/frostbyte
+  sudo find /var/www/frostbyte -type d -exec chmod 755 {} \;
+  sudo find /var/www/frostbyte -type f -exec chmod 644 {} \;
+'
+```
 
 ## systemd unit (once the first release exists)
 
