@@ -1,0 +1,29 @@
+# lefthook config
+# install with: `bun install` at the repo root (runs `lefthook install` via prepare)
+# or: install lefthook standalone and run `lefthook install` manually
+
+pre-commit:
+  parallel: true
+  jobs:
+    - name: server-format
+      glob: 'server/**/*.{ex,exs}'
+      root: 'server/'
+      run: mix format --check-formatted {staged_files}
+
+    - name: server-compile
+      glob: 'server/**/*.{ex,exs}'
+      root: 'server/'
+      run: mix compile --warnings-as-errors
+
+pre-push:
+  parallel: true
+  jobs:
+    - name: server-test
+      glob: 'server/**/*'
+      root: 'server/'
+      run: mix test
+
+    - name: landing-build
+      glob: 'landing/**/*'
+      root: 'landing/'
+      run: bun run build
