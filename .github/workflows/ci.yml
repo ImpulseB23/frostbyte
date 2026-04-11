@@ -153,6 +153,9 @@ jobs:
       - name: typecheck
         run: bun run compile
 
+      - name: test
+        run: bun run test
+
       - name: build
         run: bun run build
 
