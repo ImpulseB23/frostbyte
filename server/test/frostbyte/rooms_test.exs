@@ -6,6 +6,7 @@ defmodule Frostbyte.RoomsTest do
 
   setup do
     code = "T" <> (:crypto.strong_rand_bytes(3) |> Base.encode16(case: :upper))
+
     on_exit(fn ->
       case Registry.lookup(Frostbyte.Rooms.Registry, code) do
         [{pid, _}] -> Process.exit(pid, :kill)
@@ -49,7 +50,8 @@ defmodule Frostbyte.RoomsTest do
       second = spawn_link(fn -> receive_loop() end)
       {:ok, %Welcome{user_id: second_id}} = Rooms.join(code, "jeff", second, now())
 
-      assert_receive {:room_event, "peer_joined", %{"user_id" => ^second_id, "user_name" => "jeff"}}
+      assert_receive {:room_event, "peer_joined",
+                      %{"user_id" => ^second_id, "user_name" => "jeff"}}
     end
   end
 
@@ -65,7 +67,9 @@ defmodule Frostbyte.RoomsTest do
     test "controller pause is broadcast to all members", %{code: code, ctrl_id: ctrl_id} do
       change = %StateChange{action: :pause, position_ms: 5_000, client_time_ms: now()}
       assert :ok = Rooms.change_state(code, ctrl_id, change)
-      assert_receive {:room_event, "state_broadcast", %{"action" => "pause", "position_ms" => 5_000}}
+
+      assert_receive {:room_event, "state_broadcast",
+                      %{"action" => "pause", "position_ms" => 5_000}}
     end
 
     test "viewer attempt is rejected", %{code: code, viewer_id: viewer_id} do
