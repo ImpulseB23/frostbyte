@@ -14,7 +14,11 @@ defmodule FrostbyteWeb.Endpoint do
   # check_origin is disabled because the extension connects from arbitrary
   # origins (chrome-extension://..., content scripts on streaming sites).
   # Room codes (6 random chars, ~2B space) provide the protection v1 needs.
-  socket "/socket", FrostbyteWeb.UserSocket,
+  #
+  # Mounted at "/" because the sync server lives on its own subdomain
+  # (ws.frostbyte.tv). The WebSocket transport appends "/websocket" so the
+  # final endpoint is wss://ws.frostbyte.tv/websocket.
+  socket "/", FrostbyteWeb.UserSocket,
     websocket: [
       connect_info: [:peer_data, :user_agent],
       check_origin: false
