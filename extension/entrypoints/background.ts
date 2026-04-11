@@ -13,6 +13,8 @@ import type {
   PopupRequest,
   PopupResponse,
   ConnectionStatus,
+  ContentEvent,
+  ContentCommand,
 } from '@/src/lib/messages'
 import type { Welcome, Peer, SessionState } from '@/src/lib/protocol'
 
@@ -29,6 +31,10 @@ export default defineBackground(() => {
   let connection: ConnectionStatus = 'idle'
   let room: RoomState | null = null
 
+  // Content-script-bearing tab where we apply remote state changes. Only one
+  // sync-active tab at a time in v1. The most recent `video_ready` wins.
+  let activeSyncTabId: number | null = null
+
   client.setListener({
     onWelcome: (w: Welcome) => {
       room = {
@@ -41,15 +47,34 @@ export default defineBackground(() => {
     },
     onStateBroadcast: (b) => {
       if (!room) return
-      // TODO(v1): forward to the active content script for this tab so it can
-      // schedule the action via setTimeout(execute_at_local - Date.now()).
-      // For the scaffold we just keep the latest state in memory.
+
+      // Update cached room state so the popup reflects it.
       room.session = {
         content: room.session?.content ?? null,
         paused: b.action === 'pause',
         position_ms: b.position_ms,
         rate: b.rate,
         updated_at_server_ms: b.updated_at_server_ms,
+      }
+
+      // Forward to the active content script. Translate server time to
+      // local wall clock once, here, so the content script can just
+      // setTimeout against Date.now().
+      if (activeSyncTabId !== null) {
+        const executeAtLocalMs = client.serverTimeToLocal(b.execute_at_server_ms)
+        const cmd: ContentCommand = {
+          kind: 'apply_state',
+          action: b.action,
+          positionMs: b.position_ms,
+          rate: b.rate,
+          executeAtLocalMs,
+        }
+
+        void browser.tabs.sendMessage(activeSyncTabId, cmd).catch(() => {
+          // Tab was closed or content script isn't loaded yet. Clear the
+          // reference so we don't keep spamming a dead target.
+          activeSyncTabId = null
+        })
       }
     },
     onPeerJoined: (p) => {
@@ -81,11 +106,44 @@ export default defineBackground(() => {
     connection = client.isConnected() ? 'online' : connection === 'idle' ? 'idle' : 'offline'
   }, 1_000)
 
-  browser.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+  // Split runtime messages by sender: content scripts always carry
+  // `sender.tab`, popups and service-worker-internal messages don't.
+  browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
+    if (sender.tab?.id !== undefined) {
+      handleContentEvent(message as ContentEvent, sender.tab.id)
+      return false
+    }
+
     const req = message as PopupRequest
     void handle(req).then((res) => sendResponse(res))
     return true // keep the channel open for async sendResponse
   })
+
+  // Drop our reference when the sync-active tab closes.
+  browser.tabs.onRemoved.addListener((tabId) => {
+    if (activeSyncTabId === tabId) activeSyncTabId = null
+  })
+
+  function handleContentEvent(event: ContentEvent, tabId: number) {
+    switch (event.kind) {
+      case 'video_ready':
+        activeSyncTabId = tabId
+        return
+
+      case 'controller_action':
+        // Push unconditionally. If this client is a viewer, the server
+        // rejects with not_controller and we silently drop. v1.1 will
+        // gate this locally based on the cached role.
+        if (room) {
+          client.pushStateChange({
+            action: event.action,
+            position_ms: event.positionMs,
+            client_time_ms: event.clientTimeMs,
+          })
+        }
+        return
+    }
+  }
 
   function generateCode(): string {
     const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'

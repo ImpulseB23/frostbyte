@@ -38,6 +38,16 @@ export type ContentEvent =
   | { kind: 'video_ready' }
 
 export type ContentCommand =
-  | { kind: 'apply_state'; action: Action; positionMs: number; rate: number; executeAtServerMs: number }
+  | {
+      kind: 'apply_state'
+      action: Action
+      positionMs: number
+      rate: number
+      // Wall-clock ms on the LOCAL machine. The background worker has
+      // already translated execute_at_server_ms using its measured clock
+      // offset, so the content script just does
+      // setTimeout(..., executeAtLocalMs - Date.now()).
+      executeAtLocalMs: number
+    }
   | { kind: 'set_content'; platform: string; id: string }
   | { kind: 'noop' }

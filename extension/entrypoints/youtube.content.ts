@@ -1,10 +1,15 @@
 import { defineContentScript } from 'wxt/utils/define-content-script'
+import { browser } from 'wxt/browser'
 
-// YouTube adapter stub.
+import { YouTubeAdapter } from '@/src/lib/youtube-adapter'
+import type { ContentCommand, ContentEvent } from '@/src/lib/messages'
+
+// YouTube content script.
 //
-// v1 scaffold: locate the main <video> element, log ready state, and
-// expose a minimal hook interface for the background worker to drive via
-// chrome.runtime.sendMessage. Actual play/pause/seek wiring comes next.
+// Hooks the <video> element via `YouTubeAdapter` and bridges local playback
+// events to the background worker. Also receives `apply_state` commands from
+// the background (originating from a server broadcast) and schedules them
+// via setTimeout so every viewer fires at the same absolute wall clock.
 
 export default defineContentScript({
   matches: ['*://*.youtube.com/watch*'],
@@ -13,46 +18,33 @@ export default defineContentScript({
   main() {
     console.info('[frostbyte] youtube content script loaded')
 
-    let video: HTMLVideoElement | null = null
-
-    function findVideo(): HTMLVideoElement | null {
-      const el = document.querySelector<HTMLVideoElement>('video.html5-main-video')
-      return el ?? document.querySelector<HTMLVideoElement>('video')
-    }
-
-    function attach() {
-      video = findVideo()
-      if (!video) return
-
-      console.info('[frostbyte] hooked youtube video element', {
-        duration: video.duration,
-        currentTime: video.currentTime,
-      })
-
-      video.addEventListener('play', () => onLocalAction('play'))
-      video.addEventListener('pause', () => onLocalAction('pause'))
-      video.addEventListener('seeked', () => onLocalAction('seek'))
-    }
-
-    function onLocalAction(action: 'play' | 'pause' | 'seek') {
-      if (!video) return
-      // TODO: dispatch to background worker via chrome.runtime.sendMessage
-      // with a ContentEvent of kind 'controller_action' once the role layer
-      // knows whether this client is the controller.
-      console.debug('[frostbyte] local action', {
+    const adapter = new YouTubeAdapter((action, positionMs, clientTimeMs) => {
+      const event: ContentEvent = {
+        kind: 'controller_action',
         action,
-        positionMs: Math.round(video.currentTime * 1000),
+        positionMs,
+        clientTimeMs,
+      }
+      void browser.runtime.sendMessage(event).catch(() => {
+        // Background worker may be suspended. Phoenix will reconnect on wake.
       })
-    }
-
-    // YouTube swaps the video element during navigation / ad breaks.
-    // Watch for DOM mutations and re-attach when a new one appears.
-    const observer = new MutationObserver(() => {
-      const current = findVideo()
-      if (current && current !== video) attach()
     })
 
-    observer.observe(document.body, { childList: true, subtree: true })
-    attach()
+    adapter.start()
+
+    // Announce ourselves so the background worker can route `apply_state`
+    // commands back to this tab.
+    const ready: ContentEvent = { kind: 'video_ready' }
+    void browser.runtime.sendMessage(ready).catch(() => {})
+
+    browser.runtime.onMessage.addListener((message) => {
+      const cmd = message as ContentCommand
+      if (cmd.kind === 'apply_state') {
+        const delay = Math.max(0, cmd.executeAtLocalMs - Date.now())
+        window.setTimeout(() => {
+          adapter.applyRemote(cmd.action, cmd.positionMs)
+        }, delay)
+      }
+    })
   },
 })
