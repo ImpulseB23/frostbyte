@@ -1,0 +1,43 @@
+// Typed runtime messages exchanged between popup, content scripts, and the
+// background service worker via chrome.runtime.sendMessage / onMessage.
+//
+// The background worker owns the single WebSocket to the sync server.
+// Popups and content scripts talk to it through these messages.
+
+import type { Role, Action, SessionState, Peer } from './protocol'
+
+export type ConnectionStatus = 'idle' | 'connecting' | 'online' | 'offline'
+
+// ----- popup ↔ background -----
+
+export type PopupRequest =
+  | { kind: 'get_status' }
+  | { kind: 'create_room'; userName: string }
+  | { kind: 'join_room'; code: string; userName: string }
+  | { kind: 'leave_room' }
+
+export type PopupResponse =
+  | {
+      kind: 'status'
+      connection: ConnectionStatus
+      room?: {
+        code: string
+        userId: string
+        role: Role
+        peers: Peer[]
+        session: SessionState | null
+      }
+    }
+  | { kind: 'error'; code: string; message: string }
+  | { kind: 'ok' }
+
+// ----- content script ↔ background -----
+
+export type ContentEvent =
+  | { kind: 'controller_action'; action: Action; positionMs: number; clientTimeMs: number }
+  | { kind: 'video_ready' }
+
+export type ContentCommand =
+  | { kind: 'apply_state'; action: Action; positionMs: number; rate: number; executeAtServerMs: number }
+  | { kind: 'set_content'; platform: string; id: string }
+  | { kind: 'noop' }
