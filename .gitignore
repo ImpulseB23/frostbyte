@@ -1,0 +1,15 @@
+# os
+.DS_Store
+Thumbs.db
+
+# editors
+.vscode/
+.idea/
+*.swp
+
+# env
+.env
+.env.*
+
+# logs
+*.log
