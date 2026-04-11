@@ -109,6 +109,8 @@ export default defineBackground(() => {
           updated_at_server_ms: Date.now(),
         }
       }
+      // Auto-redirect if the broadcast content is different from our tab.
+      void maybeOpenRoomContent()
     },
 
     onClose: () => {
@@ -193,6 +195,26 @@ export default defineBackground(() => {
     }
   }
 
+  async function maybeOpenRoomContent() {
+    const content = room?.session?.content
+    if (!content) return
+
+    // Already have a tab pointed at this content.
+    if (
+      tabContent &&
+      tabContent.platform === content.platform &&
+      tabContent.id === content.id
+    ) {
+      return
+    }
+
+    const url = contentUrl(content)
+    if (!url) return
+
+    console.info('[frostbyte] auto-opening room content', content)
+    await browser.tabs.create({ url, active: true })
+  }
+
   function generateCode(): string {
     const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
     let out = ''
@@ -226,7 +248,9 @@ export default defineBackground(() => {
             room.code = code
             room.userName = req.userName
           }
-          maybePushTabContent()
+          // Joiner flow: if the room already has content, open it in a new
+          // tab. Don't push our local tab content (the room's wins).
+          await maybeOpenRoomContent()
           return statusResponse()
         }
 
