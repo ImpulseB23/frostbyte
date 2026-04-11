@@ -7,14 +7,37 @@ on:
 
 permissions:
   contents: read
+  pull-requests: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: detect changes
+    runs-on: ubuntu-24.04
+    outputs:
+      server: ${{ steps.filter.outputs.server }}
+      landing: ${{ steps.filter.outputs.landing }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          filters: |
+            server:
+              - 'server/**'
+              - '.github/workflows/ci.yml'
+            landing:
+              - 'landing/**'
+              - '.github/workflows/ci.yml'
+
   server:
     name: server
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -30,17 +53,26 @@ jobs:
           otp-version: '28'
           elixir-version: '1.19.5'
 
-      - name: cache deps and build
+      - name: cache mix deps and build
         uses: actions/cache@v4
         with:
           path: |
             server/deps
             server/_build
-          key: ${{ runner.os }}-mix-${{ hashFiles('server/mix.lock') }}
-          restore-keys: ${{ runner.os }}-mix-
+          key: ${{ runner.os }}-mix-otp28-elixir1.19.5-${{ hashFiles('server/mix.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-mix-otp28-elixir1.19.5-
+            ${{ runner.os }}-mix-
+
+      - name: cache hex registry
+        uses: actions/cache@v4
+        with:
+          path: ~/.hex
+          key: ${{ runner.os }}-hex-${{ hashFiles('server/mix.lock') }}
+          restore-keys: ${{ runner.os }}-hex-
 
       - name: fetch deps
-        run: mix deps.get
+        run: mix deps.get --check-locked
 
       - name: check formatted
         run: mix format --check-formatted
@@ -61,6 +93,8 @@ jobs:
 
   landing:
     name: landing
+    needs: changes
+    if: needs.changes.outputs.landing == 'true'
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -73,8 +107,42 @@ jobs:
         with:
           bun-version: latest
 
+      - name: cache bun install
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-${{ hashFiles('landing/bun.lock') }}
+          restore-keys: ${{ runner.os }}-bun-
+
       - name: install
         run: bun install --frozen-lockfile
 
-      - name: build
+      - name: typecheck and build
         run: bun run build
+
+  ci:
+    name: ci
+    needs: [changes, server, landing]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: aggregate results
+        run: |
+          set -e
+          echo "server  → ${{ needs.server.result }}"
+          echo "landing → ${{ needs.landing.result }}"
+
+          failed=0
+          for r in "${{ needs.server.result }}" "${{ needs.landing.result }}"; do
+            case "$r" in
+              success|skipped) ;;
+              *) failed=1 ;;
+            esac
+          done
+
+          if [ "$failed" -ne 0 ]; then
+            echo "::error::one or more required jobs failed"
+            exit 1
+          fi
+
+          echo "all required jobs green or skipped"
