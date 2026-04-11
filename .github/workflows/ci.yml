@@ -20,6 +20,7 @@ jobs:
     outputs:
       server: ${{ steps.filter.outputs.server }}
       landing: ${{ steps.filter.outputs.landing }}
+      extension: ${{ steps.filter.outputs.extension }}
     steps:
       - uses: actions/checkout@v6
 
@@ -32,6 +33,9 @@ jobs:
               - '.github/workflows/ci.yml'
             landing:
               - 'landing/**'
+              - '.github/workflows/ci.yml'
+            extension:
+              - 'extension/**'
               - '.github/workflows/ci.yml'
 
   server:
@@ -120,20 +124,53 @@ jobs:
       - name: typecheck and build
         run: bun run build
 
+  extension:
+    name: extension
+    needs: changes
+    if: needs.changes.outputs.extension == 'true'
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: ./extension
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: set up bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: cache bun install
+        uses: actions/cache@v5
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-ext-${{ hashFiles('extension/bun.lock') }}
+          restore-keys: ${{ runner.os }}-bun-ext-
+
+      - name: install
+        run: bun install --frozen-lockfile
+
+      - name: typecheck
+        run: bun run compile
+
+      - name: build
+        run: bun run build
+
   ci:
     name: ci
-    needs: [changes, server, landing]
+    needs: [changes, server, landing, extension]
     if: always()
     runs-on: ubuntu-24.04
     steps:
       - name: aggregate results
         run: |
           set -e
-          echo "server  → ${{ needs.server.result }}"
-          echo "landing → ${{ needs.landing.result }}"
+          echo "server    → ${{ needs.server.result }}"
+          echo "landing   → ${{ needs.landing.result }}"
+          echo "extension → ${{ needs.extension.result }}"
 
           failed=0
-          for r in "${{ needs.server.result }}" "${{ needs.landing.result }}"; do
+          for r in "${{ needs.server.result }}" "${{ needs.landing.result }}" "${{ needs.extension.result }}"; do
             case "$r" in
               success|skipped) ;;
               *) failed=1 ;;
