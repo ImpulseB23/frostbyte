@@ -22,7 +22,10 @@ import type {
   Action,
 } from './protocol'
 
-const SOCKET_URL = 'wss://ws.frostbyte.tv/websocket'
+// Base URL for the Phoenix Socket. The JS client appends `/websocket` for
+// the WebSocket transport, so we pass the host root only. Final URL becomes
+// wss://ws.frostbyte.tv/websocket.
+const SOCKET_URL = 'wss://ws.frostbyte.tv'
 
 export type SyncListener = {
   onWelcome?: (msg: Welcome) => void
@@ -48,11 +51,21 @@ export class SyncClient {
     this.socket = new Socket(SOCKET_URL, {
       heartbeatIntervalMs: 30_000,
       reconnectAfterMs: (tries) => [1_000, 2_000, 5_000, 10_000][tries - 1] ?? 10_000,
+      logger: (kind, msg, data) => {
+        console.debug(`[frostbyte:phx] ${kind}: ${msg}`, data)
+      },
     })
+
+    this.socket.onOpen(() => console.info('[frostbyte] socket open'))
+    this.socket.onClose(() => console.info('[frostbyte] socket close'))
+    this.socket.onError((err) => console.warn('[frostbyte] socket error', err))
   }
 
   connect() {
-    if (!this.socket.isConnected()) this.socket.connect()
+    if (!this.socket.isConnected()) {
+      console.info('[frostbyte] connecting to', SOCKET_URL)
+      this.socket.connect()
+    }
   }
 
   disconnect() {
@@ -84,20 +97,33 @@ export class SyncClient {
     this.wireChannel(channel)
     this.channel = channel
 
+    console.info('[frostbyte] joining room:' + code)
+
     return new Promise((resolve, reject) => {
       channel
         .join()
         .receive('ok', (welcome: Welcome) => {
           this.clockOffsetMs = welcome.server_time_ms - Date.now()
+          console.info('[frostbyte] joined', {
+            code,
+            userId: welcome.user_id,
+            role: welcome.role,
+            peers: welcome.peers.length,
+            clockOffsetMs: this.clockOffsetMs,
+          })
           this.listener.onWelcome?.(welcome)
           this.startTimeSyncLoop()
           resolve(welcome)
         })
         .receive('error', (err: { code?: string; message?: string }) => {
+          console.warn('[frostbyte] join error', err)
           this.channel = null
           reject(new Error(err.message ?? err.code ?? 'join failed'))
         })
-        .receive('timeout', () => reject(new Error('join timed out')))
+        .receive('timeout', () => {
+          console.warn('[frostbyte] join timeout')
+          reject(new Error('join timed out'))
+        })
     })
   }
 
@@ -131,21 +157,34 @@ export class SyncClient {
   // ----- internals -----
 
   private wireChannel(channel: Channel) {
-    channel.on('state_broadcast', (msg: StateBroadcast) =>
-      this.listener.onStateBroadcast?.(msg),
-    )
-    channel.on('role_change', (msg: RoleChange) => this.listener.onRoleChange?.(msg))
-    channel.on('content_change', (msg: ContentChange) =>
-      this.listener.onContentChange?.(msg),
-    )
-    channel.on('peer_joined', (peer: Peer) => this.listener.onPeerJoined?.(peer))
-    channel.on('peer_left', (msg: { user_id: string }) =>
-      this.listener.onPeerLeft?.(msg.user_id),
-    )
-    channel.on('error', (err: { code: string; message: string }) =>
-      this.listener.onError?.(err.code, err.message),
-    )
-    channel.onClose(() => this.listener.onClose?.())
+    channel.on('state_broadcast', (msg: StateBroadcast) => {
+      console.debug('[frostbyte] ← state_broadcast', msg)
+      this.listener.onStateBroadcast?.(msg)
+    })
+    channel.on('role_change', (msg: RoleChange) => {
+      console.debug('[frostbyte] ← role_change', msg)
+      this.listener.onRoleChange?.(msg)
+    })
+    channel.on('content_change', (msg: ContentChange) => {
+      console.debug('[frostbyte] ← content_change', msg)
+      this.listener.onContentChange?.(msg)
+    })
+    channel.on('peer_joined', (peer: Peer) => {
+      console.debug('[frostbyte] ← peer_joined', peer)
+      this.listener.onPeerJoined?.(peer)
+    })
+    channel.on('peer_left', (msg: { user_id: string }) => {
+      console.debug('[frostbyte] ← peer_left', msg)
+      this.listener.onPeerLeft?.(msg.user_id)
+    })
+    channel.on('error', (err: { code: string; message: string }) => {
+      console.warn('[frostbyte] ← error', err)
+      this.listener.onError?.(err.code, err.message)
+    })
+    channel.onClose(() => {
+      console.info('[frostbyte] channel close')
+      this.listener.onClose?.()
+    })
   }
 
   private startTimeSyncLoop() {
