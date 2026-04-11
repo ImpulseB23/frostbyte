@@ -1,9 +1,10 @@
 // Background service worker. Owns the single Phoenix WebSocket connection,
-// the active room state, and the bridge between popup/content scripts and
+// the active room state, and the bridge between popup / content scripts and
 // the sync server.
 //
-// MV3 service workers sleep when idle. The WebSocket reconnects automatically
-// when the worker wakes up (Phoenix Socket has built-in reconnection).
+// MV3 service workers sleep when idle. A `chrome.alarms` keepalive ticks
+// every 30 seconds to prevent hibernation. The Phoenix socket has built-in
+// reconnection as a second safety net.
 
 import { defineBackground } from 'wxt/utils/define-background'
 import { browser } from 'wxt/browser'
@@ -15,40 +16,49 @@ import type {
   ConnectionStatus,
   ContentEvent,
   ContentCommand,
+  RoomView,
 } from '@/src/lib/messages'
-import type { Welcome, Peer, SessionState } from '@/src/lib/protocol'
+import type { Welcome, Peer, SessionState, Content } from '@/src/lib/protocol'
 
 type RoomState = {
   code: string
   userId: string
+  userName: string
   role: 'controller' | 'viewer'
   peers: Peer[]
   session: SessionState | null
+}
+
+// The platform+id detected from the active content script. Separate from
+// `room.session.content` because we can know the local tab's content before
+// any room exists.
+type TabContent = {
+  platform: string
+  id: string
 }
 
 export default defineBackground(() => {
   const client = new SyncClient()
   let connection: ConnectionStatus = 'idle'
   let room: RoomState | null = null
-
-  // Content-script-bearing tab where we apply remote state changes. Only one
-  // sync-active tab at a time in v1. The most recent `video_ready` wins.
   let activeSyncTabId: number | null = null
+  let tabContent: TabContent | null = null
 
   client.setListener({
     onWelcome: (w: Welcome) => {
       room = {
         code: room?.code ?? '',
         userId: w.user_id,
+        userName: room?.userName ?? '',
         role: w.role,
         peers: w.peers,
         session: w.session,
       }
     },
+
     onStateBroadcast: (b) => {
       if (!room) return
 
-      // Update cached room state so the popup reflects it.
       room.session = {
         content: room.session?.content ?? null,
         paused: b.action === 'pause',
@@ -57,9 +67,6 @@ export default defineBackground(() => {
         updated_at_server_ms: b.updated_at_server_ms,
       }
 
-      // Forward to the active content script. Translate server time to
-      // local wall clock once, here, so the content script can just
-      // setTimeout against Date.now().
       if (activeSyncTabId !== null) {
         const executeAtLocalMs = client.serverTimeToLocal(b.execute_at_server_ms)
         const cmd: ContentCommand = {
@@ -71,28 +78,39 @@ export default defineBackground(() => {
         }
 
         void browser.tabs.sendMessage(activeSyncTabId, cmd).catch(() => {
-          // Tab was closed or content script isn't loaded yet. Clear the
-          // reference so we don't keep spamming a dead target.
           activeSyncTabId = null
         })
       }
     },
+
     onPeerJoined: (p) => {
       if (room) room.peers = [...room.peers, p]
     },
+
     onPeerLeft: (userId) => {
       if (room) room.peers = room.peers.filter((p) => p.user_id !== userId)
     },
+
     onRoleChange: ({ user_id, role }) => {
       if (!room) return
       room.peers = room.peers.map((p) => (p.user_id === user_id ? { ...p, role } : p))
       if (user_id === room.userId) room.role = role
     },
+
     onContentChange: ({ platform, id }) => {
-      if (room && room.session) {
+      if (room?.session) {
         room.session = { ...room.session, content: { platform, id } }
+      } else if (room) {
+        room.session = {
+          content: { platform, id },
+          paused: true,
+          position_ms: 0,
+          rate: 1.0,
+          updated_at_server_ms: Date.now(),
+        }
       }
     },
+
     onClose: () => {
       connection = 'offline'
       room = null
@@ -101,13 +119,25 @@ export default defineBackground(() => {
 
   connection = 'connecting'
   client.connect()
-  // poll connection state cheaply for the popup
+
+  // Keep the connection state snapshot fresh for the popup.
   setInterval(() => {
-    connection = client.isConnected() ? 'online' : connection === 'idle' ? 'idle' : 'offline'
+    connection = client.isConnected()
+      ? 'online'
+      : connection === 'idle'
+        ? 'idle'
+        : 'offline'
   }, 1_000)
 
-  // Split runtime messages by sender: content scripts always carry
-  // `sender.tab`, popups and service-worker-internal messages don't.
+  // MV3 keepalive: a periodic alarm stops Chrome from hibernating the
+  // service worker while a room is active. Minimum period is 0.5 minutes.
+  browser.alarms.create('frostbyte-keepalive', { periodInMinutes: 0.5 })
+  browser.alarms.onAlarm.addListener((alarm) => {
+    if (alarm.name !== 'frostbyte-keepalive') return
+    // Touching `client.isConnected()` counts as worker activity.
+    void client.isConnected()
+  })
+
   browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
     if (sender.tab?.id !== undefined) {
       handleContentEvent(message as ContentEvent, sender.tab.id)
@@ -116,24 +146,29 @@ export default defineBackground(() => {
 
     const req = message as PopupRequest
     void handle(req).then((res) => sendResponse(res))
-    return true // keep the channel open for async sendResponse
+    return true
   })
 
-  // Drop our reference when the sync-active tab closes.
   browser.tabs.onRemoved.addListener((tabId) => {
-    if (activeSyncTabId === tabId) activeSyncTabId = null
+    if (activeSyncTabId === tabId) {
+      activeSyncTabId = null
+      tabContent = null
+    }
   })
 
   function handleContentEvent(event: ContentEvent, tabId: number) {
     switch (event.kind) {
       case 'video_ready':
         activeSyncTabId = tabId
+        tabContent = event.contentId ? { platform: event.platform, id: event.contentId } : null
+
+        // If we're in a room as the controller and the current tab has
+        // content that doesn't match the room's, push set_content. The
+        // server fans out to everyone via content_change.
+        maybePushTabContent()
         return
 
       case 'controller_action':
-        // Push unconditionally. If this client is a viewer, the server
-        // rejects with not_controller and we silently drop. v1.1 will
-        // gate this locally based on the cached role.
         if (room) {
           client.pushStateChange({
             action: event.action,
@@ -142,6 +177,19 @@ export default defineBackground(() => {
           })
         }
         return
+    }
+  }
+
+  function maybePushTabContent() {
+    if (!room || !tabContent) return
+    const current = room.session?.content
+    if (
+      !current ||
+      current.platform !== tabContent.platform ||
+      current.id !== tabContent.id
+    ) {
+      console.info('[frostbyte] pushing set_content', tabContent)
+      client.pushSetContent(tabContent.platform, tabContent.id)
     }
   }
 
@@ -163,13 +211,22 @@ export default defineBackground(() => {
         case 'create_room': {
           const code = generateCode()
           await client.join(code, req.userName, capabilitiesForActiveTab())
-          if (room) room.code = code
+          if (room) {
+            room.code = code
+            room.userName = req.userName
+          }
+          maybePushTabContent()
           return statusResponse()
         }
 
         case 'join_room': {
-          await client.join(req.code.toUpperCase(), req.userName, capabilitiesForActiveTab())
-          if (room) room.code = req.code.toUpperCase()
+          const code = req.code.trim().toUpperCase()
+          await client.join(code, req.userName, capabilitiesForActiveTab())
+          if (room) {
+            room.code = code
+            room.userName = req.userName
+          }
+          maybePushTabContent()
           return statusResponse()
         }
 
@@ -178,10 +235,26 @@ export default defineBackground(() => {
           room = null
           return statusResponse()
         }
+
+        case 'open_content': {
+          const content = room?.session?.content
+          if (content) {
+            const url = contentUrl(content)
+            if (url) {
+              await browser.tabs.create({ url, active: true })
+            }
+          }
+          return statusResponse()
+        }
+
+        case 'use_current_tab': {
+          maybePushTabContent()
+          return statusResponse()
+        }
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
-      return { kind: 'error', code: 'join_failed', message }
+      return { kind: 'error', code: 'request_failed', message }
     }
   }
 
@@ -189,14 +262,31 @@ export default defineBackground(() => {
     return {
       kind: 'status',
       connection,
-      room: room ?? undefined,
+      room: room ? roomView(room) : undefined,
+    }
+  }
+
+  function roomView(r: RoomState): RoomView {
+    return {
+      code: r.code,
+      userId: r.userId,
+      userName: r.userName,
+      role: r.role,
+      peers: r.peers,
+      session: r.session,
     }
   }
 
   function capabilitiesForActiveTab(): string[] {
-    // v1 stub: declare youtube only since that's the only adapter we ship.
-    // Eventually this should detect the active tab's host and declare based
-    // on which adapters we have for it.
     return ['youtube']
+  }
+
+  function contentUrl(content: Content): string | null {
+    switch (content.platform) {
+      case 'youtube':
+        return `https://www.youtube.com/watch?v=${encodeURIComponent(content.id)}`
+      default:
+        return null
+    }
   }
 })

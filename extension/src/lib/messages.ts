@@ -15,18 +15,23 @@ export type PopupRequest =
   | { kind: 'create_room'; userName: string }
   | { kind: 'join_room'; code: string; userName: string }
   | { kind: 'leave_room' }
+  | { kind: 'open_content' }
+  | { kind: 'use_current_tab' }
+
+export type RoomView = {
+  code: string
+  userId: string
+  userName: string
+  role: Role
+  peers: Peer[]
+  session: SessionState | null
+}
 
 export type PopupResponse =
   | {
       kind: 'status'
       connection: ConnectionStatus
-      room?: {
-        code: string
-        userId: string
-        role: Role
-        peers: Peer[]
-        session: SessionState | null
-      }
+      room?: RoomView
     }
   | { kind: 'error'; code: string; message: string }
   | { kind: 'ok' }
@@ -35,7 +40,7 @@ export type PopupResponse =
 
 export type ContentEvent =
   | { kind: 'controller_action'; action: Action; positionMs: number; clientTimeMs: number }
-  | { kind: 'video_ready' }
+  | { kind: 'video_ready'; platform: string; contentId: string | null }
 
 export type ContentCommand =
   | {

@@ -7,7 +7,7 @@ export default defineConfig({
     name: 'frostbyte',
     description:
       'Watch parties in lockstep across Netflix, YouTube, Disney+, Twitch and more.',
-    permissions: ['storage', 'tabs', 'scripting'],
+    permissions: ['storage', 'tabs', 'scripting', 'alarms'],
     host_permissions: ['*://*.youtube.com/*'],
     action: {
       default_title: 'frostbyte',
